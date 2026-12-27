@@ -1,0 +1,11 @@
+{
+    "name": "Custom Username",
+    "description": "Changes how your own username and display name look, only on your device. Nothing is sent to Discord.",
+    "authors": [
+        {
+            "name": "kkaixzz"
+        }
+    ],
+    "main": "index.js",
+    "hash": "4e65c2b47739d99bcaa38024dc234b6bd76f38875d0426a7f7b4fba10e433ec4"
+}
