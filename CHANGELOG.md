@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 (2026-12-27)
+
+New: community names. People who use this plugin can see each other's custom names.
+
+- **Share my names**, off by default. It gives you a **Copy community tag** button for invisible text to paste at the end of your About Me. The plugin never edits your profile.
+- **See community names**, on by default. Names appear after you open someone's profile.
+- Community names always end in ✦, and the person's real username stays readable on their profile.
+- The settings show whether the tag fits in your About Me.
+- **Copy my About Me without the tag** helps you stop sharing.
+- The version now shows in Distra's plugin details.
+
+Tested with simulated checks only, not yet between two real accounts.
+
 ## 1.0.0 (2026-12-27)
 
 First version.
@@ -9,4 +22,4 @@ First version.
 - Mentions, message edits and the suggested name for a new server keep using your real name.
 - The settings show a "Problem" row if Discord changes something the plugin needs.
 
-[Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)
+[Release 1.1.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.1.0) | [Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)

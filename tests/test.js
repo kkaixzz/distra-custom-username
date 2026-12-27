@@ -35,10 +35,18 @@ function world(options = {}) {
     const other = Object.freeze({ id: "2", username: "friend", globalName: "Friend", discriminator: "0" });
     const users = { 1: me, 2: other };
     const emitted = [];
+    const profiles = options.profiles || {};
+    const listeners = new Set();
+    const copied = [];
     const stores = {
         UserStore: { getCurrentUser: () => (options.loggedOut ? undefined : me), emitChange: () => emitted.push("UserStore") },
         GuildMemberStore: { emitChange: () => emitted.push("GuildMemberStore") },
-        ThemeStore: { theme: "dark" }
+        ThemeStore: { theme: "dark" },
+        UserProfileStore: {
+            getUserProfile: id => (id in profiles ? { bio: profiles[id] } : undefined),
+            addChangeListener: fn => listeners.add(fn),
+            removeChangeListener: fn => listeners.delete(fn)
+        }
     };
 
     const getName = u => (u == null ? undefined : u.globalName || u.username);
@@ -68,7 +76,7 @@ function world(options = {}) {
         useReducer: (r, init) => { const i = at++; if (!(i in hooks)) hooks[i] = init; return [hooks[i], () => { hooks[i] = r(hooks[i]); }]; }
     };
     const ReactNative = { Text: "Text", TextInput: "TextInput", ScrollView: "ScrollView", View: "View", TouchableOpacity: "TouchableOpacity" };
-    const design = { TableRow: "TableRow", TableRowGroup: "TableRowGroup", Stack: "Stack" };
+    const design = { TableRow: "TableRow", TableRowGroup: "TableRowGroup", Stack: "Stack", TableSwitchRow: "TableSwitchRow" };
     const modules = [design, UserUtils, AutocompleteUtils, MessageParser].filter(m => !(options.missing || []).some(k => k in m));
 
     const calls = [];
@@ -79,7 +87,7 @@ function world(options = {}) {
     const storage = options.storage || {};
     const vendetta = {
         patcher, plugin: { storage }, logger: { warn() { } }, ui: { toasts: { showToast() { } } },
-        metro: { findByProps: (...p) => modules.find(m => p.every(k => m[k] != null)), findByStoreName: n => (options.noStores ? undefined : stores[n]), common: { React, ReactNative } }
+        metro: { findByProps: (...p) => modules.find(m => p.every(k => m[k] != null)), findByStoreName: n => (options.noStores ? undefined : stores[n]), common: { React, ReactNative, clipboard: { setString: text => copied.push(text) } } }
     };
     // The same evaluation Distra's Vendetta loader does.
     const start = () => { const plugin = (0, eval)(`vendetta=>{return ${code}}\n//# sourceURL=test`)(vendetta); plugin.onLoad(); return plugin; };
@@ -90,7 +98,7 @@ function world(options = {}) {
         (function walk(n) { if (n && typeof n === "object") { all.push(n); (n.children || []).forEach(walk); } })(plugin.settings());
         return { inputs: all.filter(n => n.type === "TextInput"), press: l => all.find(n => n.props.label === l && n.props.onPress).props.onPress(), all };
     };
-    return { me, other, UserUtils, AutocompleteUtils, MessageParser, GuildUtils, patcher, storage, start, page, emitted, calls, originals };
+    return { me, other, UserUtils, AutocompleteUtils, MessageParser, GuildUtils, patcher, storage, start, page, emitted, calls, originals, profiles, listeners, copied };
 }
 const U = w => w.UserUtils.default;
 
@@ -207,4 +215,154 @@ test("cleaning: invisible characters, line breaks and length", () => {
     assert.strictEqual(set("a\nb"), "a b");
     assert.strictEqual(Array.from(set("\u{1F600}".repeat(40))).length, 32);
 });
-console.log(`\n${count} checks passed`);
+
+// Community names. The format is written out here on purpose, apart from the plugin's own encoder.
+const invisible = text => Array.from(text, c => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join("");
+const flip = (w, p, label, value) => w.page(p).all.find(n => n.props.label === label).props.onValueChange(value);
+const helpText = (w, p) => w.page(p).all.filter(n => n.type === "Text").map(n => n.children.join("")).join("\n");
+
+test("sharing is off by default and seeing is on", () => {
+    const w = world({ storage: { username: "custom" } });
+    const p = w.start();
+    assert.strictEqual(w.storage.share, false);
+    assert.strictEqual(w.storage.seeOthers, true);
+    assert.ok(!w.page(p).all.some(n => n.props.label === "Copy community tag"));
+    assert.deepStrictEqual(w.copied, []);
+});
+
+test("a copied tag shows the names, marked, for another plugin user", () => {
+    const a = world({ storage: { username: "zen", displayName: "lool | {50%} \u{1F600}\u00e9" } });
+    const p = a.start();
+    flip(a, p, "Share my names", true);
+    a.page(p).press("Copy community tag");
+    assert.strictEqual(a.copied.length, 1);
+    assert.ok(/^(?:\udb40[\udc20-\udc7e])+$/.test(a.copied[0]), "only invisible characters");
+    const b = world({ profiles: { 2: "my bio " + a.copied[0] } });
+    b.start();
+    assert.strictEqual(U(b).getName(b.other), "lool | {50%} \u{1F600}\u00e9 \u2726");
+    assert.strictEqual(U(b).useUserTag(b.other), "zen \u2726 (friend)");
+    assert.strictEqual(U(b).getFormattedName(b.other), "lool | {50%} \u{1F600}\u00e9 \u2726 (friend)");
+    assert.strictEqual(U(b).getUserTag(b.other), "friend");
+    assert.strictEqual(b.other.username, "friend");
+    assert.strictEqual(U(b).getName(b.me), "Real Display");
+});
+
+test("mentioning someone with a community name still sends the real mention", () => {
+    const w = world({ profiles: { 2: invisible("{CU1:zen|lool}") } });
+    w.start();
+    const typed = w.AutocompleteUtils.getAutocompleteResultText({ user: w.other });
+    assert.strictEqual(typed, "@friend");
+    assert.strictEqual(w.MessageParser.parse(typed), "<@2>");
+    assert.strictEqual(w.MessageParser.unparse("hi <@2>", "c"), "hi @friend");
+});
+
+test("only a username shared: it is used as the name", () => {
+    const w = world({ profiles: { 2: invisible("{CU1:zen|}") } });
+    w.start();
+    assert.strictEqual(U(w).getName(w.other), "zen \u2726");
+});
+
+test("your own tag never changes your own view", () => {
+    const w = world({ profiles: { 1: invisible("{CU1:zen|lool}") } });
+    w.start();
+    assert.strictEqual(U(w).getName(w.me), "Real Display");
+});
+
+test("seeing can be turned off", () => {
+    const w = world({ profiles: { 2: invisible("{CU1:zen|lool}") } });
+    const p = w.start();
+    assert.strictEqual(U(w).getName(w.other), "lool \u2726");
+    flip(w, p, "See community names", false);
+    assert.strictEqual(U(w).getName(w.other), "Friend");
+});
+
+test("broken, unknown and hostile tags are ignored", () => {
+    const bad = [
+        "", "plain text", "{CU1:zen|lool}", invisible("{CU1:zen|lool"), invisible("{CU2:zen|lool}"), invisible("{CU1:zen}"),
+        invisible("{CU1:|}"), invisible("{CU1:%|%}"), invisible("{CU1:%FF|%C3%28}"), invisible("{CU1:a|b|c}"), invisible("{DB:abc}"),
+        invisible("{CU1:%E2%80%AE|%E2%80%8D}"), invisible("{CU1:%E3%85%A4|%C2%AD}"), invisible("{CU1:" + "a".repeat(2000) + "|x}"),
+        "x".repeat(5000) + invisible("{CU1:zen|lool}"), 42, null
+    ];
+    bad.forEach((bio, at) => {
+        const w = world({ profiles: { 2: bio } });
+        w.start();
+        assert.strictEqual(U(w).getName(w.other), "Friend", "case " + at);
+        assert.strictEqual(U(w).useUserTag(w.other), "friend", "case " + at);
+    });
+});
+
+test("control, bidirectional and line-break characters are removed and length is limited", () => {
+    const w = world({ profiles: { 2: invisible("{CU1:" + encodeURIComponent("@@a\u202eb\nc\u0000") + "|" + "x".repeat(300) + "}") } });
+    w.start();
+    assert.strictEqual(U(w).useUserTag(w.other), "a b c \u2726 (friend)");
+    assert.strictEqual(U(w).getName(w.other), "x".repeat(32) + " \u2726");
+    const z = world({ profiles: { 2: invisible("{CU1:|" + encodeURIComponent("Z" + "\u0301".repeat(20)) + "}") } });
+    z.start();
+    assert.strictEqual(U(z).getName(z.other), "Z\u0301\u0301 \u2726");
+});
+
+test("next to Distra's fake badges, and with two tags the last one counts", () => {
+    const w = world({ profiles: { 2: "hi" + invisible("{CU1:old|old}") + invisible("{DB:abc}") + invisible("{CU1:new|new}") } });
+    w.start();
+    assert.strictEqual(U(w).getName(w.other), "new \u2726");
+});
+
+test("the About Me limit is explained", () => {
+    let w = world({ storage: { username: "zen", displayName: "lool", share: true } });
+    let p = w.start();
+    assert.ok(/Open your own profile once/.test(helpText(w, p)));
+    w = world({ storage: { username: "zen", displayName: "lool", share: true }, profiles: { 1: "short" } });
+    p = w.start();
+    assert.ok(/uses 28 of 190 characters and fits/.test(helpText(w, p)));
+    w = world({ storage: { username: "zen", displayName: "lool", share: true }, profiles: { 1: "x".repeat(170) } });
+    p = w.start();
+    assert.ok(/by 8 characters/.test(helpText(w, p)));
+    w = world({ storage: { username: "\u{1F600}".repeat(32), share: true } });
+    p = w.start();
+    assert.ok(/too long to share/.test(helpText(w, p)));
+    w.page(p).press("Copy community tag");
+    assert.deepStrictEqual(w.copied, []);
+});
+
+test("the tag can be taken out again, and removing it stops sharing", () => {
+    const badge = invisible("{DB:abc}");
+    const w = world({ storage: { username: "zen" }, profiles: { 1: "my bio" + badge + invisible("{CU1:zen|}") } });
+    const p = w.start();
+    assert.ok(/still shared/.test(helpText(w, p)));
+    w.page(p).press("Copy my About Me without the tag");
+    assert.deepStrictEqual(w.copied, ["my bio" + badge]);
+    const other = world({ profiles: { 2: "a" + invisible("{CU1:zen|lool}") } });
+    other.start();
+    assert.strictEqual(U(other).getName(other.other), "lool \u2726");
+    other.profiles[2] = "a";
+    assert.strictEqual(U(other).getName(other.other), "Friend");
+});
+
+test("missing profile store, clipboard or switch row never crash", () => {
+    const w = world({ noStores: true, storage: { username: "zen", share: true }, missing: ["TableRow"] });
+    const p = w.start();
+    w.page(p);
+    assert.strictEqual(U(w).getName(w.other), "Friend");
+    p.onUnload();
+});
+
+(async () => {
+    const w = world();
+    const p = w.start();
+    assert.strictEqual(U(w).getName(w.other), "Friend");
+    assert.strictEqual(w.listeners.size, 1);
+    w.profiles[2] = invisible("{CU1:zen|lool}");
+    w.emitted.length = 0;
+    w.listeners.forEach(fn => fn());
+    assert.deepStrictEqual(w.emitted, [], "not while Discord is still busy");
+    await new Promise(done => setTimeout(done, 5));
+    assert.deepStrictEqual(w.emitted, ["UserStore", "GuildMemberStore"]);
+    w.listeners.forEach(fn => fn());
+    await new Promise(done => setTimeout(done, 5));
+    assert.strictEqual(w.emitted.length, 2, "no second redraw without a change");
+    p.onUnload();
+    assert.strictEqual(w.listeners.size, 0);
+    assert.strictEqual(U(w).getName(w.other), "Friend");
+    test("names redraw when a profile loads, and nothing keeps listening after unload", () => { });
+    console.log(`\n${count} checks passed`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

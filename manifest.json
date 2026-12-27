@@ -1,11 +1,12 @@
 {
     "name": "Custom Username",
-    "description": "Changes how your own username and display name look, only on your device. Nothing is sent to Discord.",
+    "description": "Changes how your own username and display name look on your device. You can also share them with other people who use this plugin.",
     "authors": [
         {
             "name": "kkaixzz"
         }
     ],
+    "version": "1.1.0",
     "main": "index.js",
-    "hash": "4e65c2b47739d99bcaa38024dc234b6bd76f38875d0426a7f7b4fba10e433ec4"
+    "hash": "86c806cd4caefc89b1dea66ec094b6a2f1faa4fed0bcc79f155782fb4fd7331c"
 }

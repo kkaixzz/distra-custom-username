@@ -2,7 +2,7 @@
 
 Pick the username and display name **you** see on your own Discord account. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone.
 
-**It only changes how things look on your device.** Your Discord account is not touched, and everyone else keeps seeing your real name.
+**It only changes how things look on your device.** Your Discord account is not touched, and everyone else keeps seeing your real name, unless you choose to share your custom one with other people who use this plugin.
 
 [Download and release notes](https://github.com/kkaixzz/distra-custom-username/releases) | [Changelog](CHANGELOG.md) | [Report a problem](https://github.com/kkaixzz/distra-custom-username/issues)
 
@@ -46,6 +46,38 @@ Names can be up to 32 characters and are still there after a restart.
 
 Tap **Use my real name**. Turning the plugin off or uninstalling it works too.
 
+## Community names (new in 1.1.0)
+
+People who use this plugin can see each other's custom names. There is no server or sign-up: your names travel in your own About Me, as text that is invisible in Discord.
+
+> **Early feature.** It passes simulated checks, but it has not been confirmed on real phones between two people yet. Please [say how it goes](https://github.com/kkaixzz/distra-custom-username/issues).
+
+### Share yours
+
+Sharing is off until you do this:
+
+1. Save your custom names, then turn on **Share my names** in the plugin settings.
+2. Tap **Copy community tag**.
+3. Open Discord's **Edit Profile**, paste at the very end of your About Me and save. It looks like nothing was pasted, but it is there.
+
+The plugin never edits your profile for you. If you change your names later, replace the old tag with a new one.
+
+### Stop sharing
+
+Remove the tag from your About Me. Because you can't see it, the plugin has a **Copy my About Me without the tag** button: paste that over your whole About Me. The button appears once Discord has loaded your own profile, so open your profile first if it is missing. Turning the switch off does not remove a tag you already pasted.
+
+### See other people's
+
+**See community names** is on by default, and you can turn it off. Someone's name appears after you open their profile, and lasts until Discord restarts. The plugin does not load profiles by itself.
+
+Every community name ends in ✦, for example `lool ✦`, and the person's real username stays readable on their profile. That way nobody can use this to pass as someone else.
+
+### Good to know
+
+- The tag is public. Anyone who looks for it can read it, so only share names you are fine with.
+- An About Me fits 190 characters and the tag counts towards that: 14 characters, plus 2 for each plain letter in your names. Emoji and accented letters take more. The settings tell you if it doesn't fit.
+- Broken or suspicious tags are ignored.
+
 ## Known limits
 
 - **Server nicknames win.** If you have a nickname in a server, Discord shows that one there.
@@ -63,12 +95,13 @@ Tap **Use my real name**. Turning the plugin off or uninstalling it works too.
 | It only stays the same in one server | You have a nickname there, and that one wins |
 | The settings show a "Problem" row | Discord changed something the plugin needs. [Open an issue](https://github.com/kkaixzz/distra-custom-username/issues) with the text of that row |
 | The install address shows an error in a browser | That is normal. Paste it in Distra instead |
+| You don't see someone's community name | Open their profile, check that **See community names** is on, and ask if they pasted the tag at the end of their main About Me |
 
 ## Is it safe?
 
 This is an unofficial plugin. It is not affiliated with or endorsed by Discord or Distra. **Modified Discord clients are against Discord's Terms of Service**, so use it at your own risk.
 
-The plugin makes no network requests, does not read your login token and does not change your account. All of the code is in [`index.js`](index.js).
+The plugin makes no network requests, does not read your login token and does not change your account. It reads the About Me of profiles Discord has already loaded, to look for community tags. All of the code is in [`index.js`](index.js).
 
 ## What's in this repo
 

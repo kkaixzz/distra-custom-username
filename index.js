@@ -6,7 +6,7 @@
     //
     // How it works: Discord draws names through a few helper functions (utils/UserUtils.tsx).
     // While the plugin runs, those helpers get a stand-in for YOUR user object that has the
-    // chosen names on it. The real user object is never changed, so forms that read it
+    // chosen names on it, and for people who share a community name (see below). The real user object is never changed, so forms that read it
     // (change username, edit profile) keep the real values.
 
     var metro = vendetta.metro;
@@ -22,6 +22,18 @@
     var userStore = null;
     /** What could not be set up, shown on the settings page. */
     var problems = [];
+
+    // Community names
+    /** Shown after every name that came from someone else's tag, so it can't pass for a real one. */
+    var MARKER = " \u2726";
+    /** Discord's About Me limit, in the same units Discord counts (String length). */
+    var BIO_LIMIT = 190;
+    var MAX_KNOWN = 500;
+    var profileStore = null;
+    var profileStoreRetryAt = 0;
+    var refreshTimer = null;
+    /** User id -> { bio, names } for people whose name was drawn. */
+    var known = new Map();
 
     function log(message, error) {
         try {
@@ -55,14 +67,162 @@
         }
     }
 
-    /** The stand-in for your own user object, or the same object when nothing has to change. */
-    function disguise(user) {
+    // ------------------------------------------------------------------
+    // Community names
+    //
+    // A person who wants to share puts a tag in their own About Me: {CU1:username|display name},
+    // written in invisible Unicode tag characters (the kind Distra's Fake Badges uses). Only the
+    // owner of an account can edit its About Me, so nobody can pick a name for someone else.
+    // Tags are read from profiles Discord has already loaded. The plugin never asks for profiles.
+
+    var COMBINING = "\\u0300-\\u036f\\u0483-\\u0489\\u1ab0-\\u1aff\\u1dc0-\\u1dff\\u20d0-\\u20ff\\ufe20-\\ufe2f";
+    var STACKED_MARKS = new RegExp("([" + COMBINING + "]{2})[" + COMBINING + "]+", "g");
+    var TAG_RUN = /(?:\udb40[\udc20-\udc7e])+/g;
+    /** Any version of the tag, so old and newer ones can be removed too. */
+    var ANY_TAG = new RegExp(toInvisible("{CU") + "(?:\\udb40[\\udc30-\\udc39])+" + toInvisible(":") + "(?:\\udb40[\\udc20-\\udc7a\\udc7c\\udc7e])*" + toInvisible("}"), "g");
+
+    function toInvisible(ascii) {
+        var out = "";
+        for (var i = 0; i < ascii.length; i++) out += String.fromCharCode(0xdb40, 0xdc00 + ascii.charCodeAt(i));
+        return out;
+    }
+
+    /** Stricter than clean(): for text that comes from, or goes to, other people. */
+    function cleanShared(value, isUsername) {
+        var text = String(value == null ? "" : value)
+            .replace(/\udb40[\udc00-\udfff]/g, "")
+            .replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2061-\u206f\u3164\uffa0\ufff0-\uffff]/g, "")
+            .replace(STACKED_MARKS, "$1");
+        text = clean(text, isUsername);
+        // Joiners and variation selectors alone draw nothing.
+        return /[^\s\u200c\u200d\ufe00-\ufe0f]/.test(text) ? text : "";
+    }
+
+    /** The invisible tag for these names, or "" when there is nothing to share. */
+    function encodeTag(username, displayName) {
+        function part(text) {
+            return Array.from(text).map(function (char) {
+                return /^[ -~]$/.test(char) && !/[%{}|]/.test(char) ? char : encodeURIComponent(char);
+            }).join("");
+        }
+        try {
+            var name = cleanShared(username, true);
+            var display = cleanShared(displayName, false);
+            return name || display ? toInvisible("{CU1:" + part(name) + "|" + part(display) + "}") : "";
+        } catch (e) {
+            return ""; // half an emoji can't be encoded
+        }
+    }
+
+    /** The names in an About Me, or null. Everything in here was written by a stranger. */
+    function decodeTag(bio) {
+        if (typeof bio !== "string" || bio.length > 4000) return null;
+        var runs = bio.match(TAG_RUN);
+        if (!runs) return null;
+        var found = null;
+        runs.forEach(function (run) {
+            var ascii = "";
+            for (var i = 1; i < run.length; i += 2) ascii += String.fromCharCode(run.charCodeAt(i) - 0xdc00);
+            var pattern = /\{CU1:([^{}|]{0,384})\|([^{}|]{0,384})\}/g;
+            var match;
+            while ((match = pattern.exec(ascii))) found = match; // the last one is the newest
+        });
+        if (!found) return null;
+        try {
+            var username = cleanShared(decodeURIComponent(found[1]), true);
+            var displayName = cleanShared(decodeURIComponent(found[2]), false);
+            return username || displayName ? { username: username, displayName: displayName } : null;
+        } catch (e) {
+            return null; // broken escapes
+        }
+    }
+
+    function withoutTag(bio) { return bio.replace(ANY_TAG, ""); }
+
+    /** The About Me of a profile Discord has loaded, or null. */
+    function loadedBio(userId) {
+        try {
+            if (!profileStore) {
+                if (Date.now() < profileStoreRetryAt) return null;
+                profileStoreRetryAt = Date.now() + 5000;
+                profileStore = metro.findByStoreName("UserProfileStore") || null;
+                if (!profileStore) return null;
+                if (active && typeof profileStore.addChangeListener === "function") profileStore.addChangeListener(onProfilesChanged);
+            }
+            var profile = profileStore.getUserProfile(userId);
+            return profile && typeof profile.bio === "string" ? profile.bio : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function sharedNames(userId) {
+        var bio = loadedBio(userId);
+        var entry = known.get(userId);
+        if (entry && entry.bio === bio) return entry.names;
+        if (!entry && known.size >= MAX_KNOWN) known.clear();
+        var names = decodeTag(bio);
+        known.set(userId, { bio: bio, names: names });
+        return names;
+    }
+
+    /** A profile was loaded or changed: redraw names if a tag appeared, changed or went away. */
+    function onProfilesChanged() {
+        if (!active || store.seeOthers === false || refreshTimer !== null) return;
+        var changed = false;
+        Array.from(known.keys()).forEach(function (id) {
+            var before = JSON.stringify(known.get(id).names);
+            if (JSON.stringify(sharedNames(id)) !== before) changed = true;
+        });
+        if (!changed) return;
+        // Later, because Discord is still handling the change that got us here.
+        refreshTimer = setTimeout(function () {
+            refreshTimer = null;
+            if (active) refresh();
+        }, 0);
+    }
+
+    function forgetProfiles() {
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        refreshTimer = null;
+        try {
+            if (profileStore && typeof profileStore.removeChangeListener === "function") profileStore.removeChangeListener(onProfilesChanged);
+        } catch (e) {
+            log("Could not stop watching profiles", e);
+        }
+        profileStore = null;
+        profileStoreRetryAt = 0;
+        known.clear();
+    }
+
+    /** Stand-in for someone who shares a name. Always marked, and the real @username stays readable. */
+    function disguiseOther(user, method) {
+        // getUserTag also ends up in text that is copied or sent, so it stays real for other people.
+        if (store.seeOthers === false || method === "getUserTag") return user;
+        var names = sharedNames(String(user.id));
+        if (!names) return user;
+        if (method === "useUserTag") {
+            if (!names.username) return user;
+            return Object.create(user, {
+                username: { value: names.username + MARKER + " (" + user.username + ")", enumerable: true, configurable: true, writable: true }
+            });
+        }
+        var shown = (names.displayName || names.username) + MARKER;
+        return Object.create(user, {
+            globalName: { value: shown, enumerable: true, configurable: true, writable: true },
+            global_name: { value: shown, enumerable: true, configurable: true, writable: true }
+        });
+    }
+
+    /** The stand-in for a user object, or the same object when nothing has to change. */
+    function disguise(user, method) {
         if (!active || realNameDepth > 0 || user == null || typeof user !== "object" || user.id == null) return user;
+        var me = currentUser();
+        if (!me) return user;
+        if (String(me.id) !== String(user.id)) return disguiseOther(user, method);
         var username = chosenUsername();
         var displayName = chosenDisplayName();
         if (!username && !displayName) return user;
-        var me = currentUser();
-        if (!me || String(me.id) !== String(user.id)) return user;
 
         var changes = {};
         if (username) changes.username = { value: username, enumerable: true, configurable: true, writable: true };
@@ -107,7 +267,7 @@
     /** Swaps the user argument (always the first) of a name helper. */
     function patchName(parent, method) {
         return patch("before", parent, method, function (args) {
-            var shown = disguise(args[0]);
+            var shown = disguise(args[0], method);
             if (shown === args[0]) return undefined;
             var next = Array.prototype.slice.call(args);
             next[0] = shown;
@@ -239,6 +399,7 @@
         var redraw = React.useReducer(function (n) { return n + 1; }, 0)[1];
         var colors = palette();
         var ui = lookup("settings components", function () { return metro.findByProps("TableRow", "TableRowGroup", "Stack"); });
+        var switches = lookup("switch row", function () { return metro.findByProps("TableSwitchRow"); });
 
         function save(nextUsername, nextDisplayName, message) {
             store.username = clean(nextUsername, true);
@@ -249,7 +410,9 @@
             redraw();
             toast(message);
         }
-        function onSave() { save(username[0], displayName[0], "Saved. Only you can see this."); }
+        function onSave() {
+            save(username[0], displayName[0], store.share ? "Saved. Copy a new community tag to share the change." : "Saved. Only you can see this.");
+        }
         function onReset() { save("", "", "Your real name is back"); }
 
         function label(key, text) {
@@ -294,7 +457,65 @@
             return ui ? h.apply(null, [ui.TableRowGroup, { key: key, title: title }].concat(rows)) : h.apply(null, [RN.View, { key: key }].concat(rows));
         }
 
+        function toggle(key, title, subLabel, value, onChange) {
+            var Switch = switches && switches.TableSwitchRow;
+            if (ui && Switch) return h(Switch, { key: key, label: title, subLabel: subLabel, value: value, onValueChange: onChange });
+            return row(key, title + ": " + (value ? "On" : "Off"), subLabel, function () { onChange(!value); });
+        }
+        function setSeeOthers(value) {
+            store.seeOthers = value;
+            refresh();
+            redraw();
+        }
+        function setShare(value) {
+            store.share = value;
+            redraw();
+        }
+        function copy(text, message) {
+            try {
+                metro.common.clipboard.setString(text);
+                toast(message);
+            } catch (e) {
+                log("Could not copy", e);
+                toast("Could not copy");
+            }
+        }
+        function onCopyTag() {
+            if (!tag) return toast("Save a custom name first");
+            if (tag.length > BIO_LIMIT) return toast("These names are too long to share. Use shorter ones.");
+            copy(tag, room < 0 ? "Copied, but your About Me is " + -room + " characters too long for it" : "Copied. Paste it at the end of your About Me.");
+        }
+
         var me = currentUser();
+        var seeOthers = store.seeOthers !== false;
+        var share = store.share === true;
+        var tag = encodeTag(store.username, store.displayName);
+        var bio = me ? loadedBio(String(me.id)) : null;
+        var ownText = bio === null ? "" : withoutTag(bio);
+        var hasTag = bio !== null && ownText !== bio;
+        var room = BIO_LIMIT - ownText.length - tag.length;
+        var community = [
+            toggle("see", "See community names", "Show names that other plugin users chose to share, marked with" + MARKER, seeOthers, setSeeOthers),
+            toggle("share", "Share my names", "Off unless you turn it on", share, setShare)
+        ];
+        if (share) community.push(row("copy", "Copy community tag", "Invisible text with the names you saved", onCopyTag));
+        if (hasTag) community.push(row("untag", "Copy my About Me without the tag", "Paste it over your About Me to stop sharing", function () {
+            copy(ownText, "Copied. Replace your whole About Me with it.");
+        }));
+
+        function shareHelp() {
+            if (!share) return hasTag ? "Your About Me still has a tag, so your names are still shared. This switch can't remove it: take it out of your About Me." : "";
+            var text = "To share: copy the tag, open Discord's Edit Profile, paste it at the very end of your About Me and save. It looks empty, but it is there. "
+                + "Anyone can read the tag, so only share names you are fine with being public. "
+                + "To stop, remove the tag from your About Me. Turning this off does not remove it. After changing your names, replace the old tag with a new one.";
+            if (!tag) return text + "\n\nSave a custom name first.";
+            if (tag.length > BIO_LIMIT) return text + "\n\nThese names are too long to share: the tag needs " + tag.length + " characters and an About Me fits " + BIO_LIMIT + ". Emoji and accented letters take the most room.";
+            if (bio === null) return text + "\n\nThe tag uses " + tag.length + " of the " + BIO_LIMIT + " characters in an About Me. Open your own profile once to check whether it fits.";
+            if (room < 0) return text + "\n\nIt does not fit yet: shorten your About Me or your names by " + -room + " characters.";
+            return text + "\n\nThe tag uses " + tag.length + " of " + BIO_LIMIT + " characters and fits in your About Me." + (hasTag ? " Your About Me already has a tag." : "");
+        }
+
+        var help = shareHelp();
         var shownUsername = chosenUsername();
         var shownDisplayName = chosenDisplayName();
         var block = { gap: 8 };
@@ -315,22 +536,27 @@
                 row("reset", "Use my real name", "Clears both fields", onReset),
                 row("reload", "Reload Discord", "Updates names in chats that are already open", reloadDiscord)
             ]),
+            group("community", "Community names", community),
+            help ? hint("help", help) : null,
             group("status", "What you see now", [
                 row("u", "Username", shownUsername || (me && me.username ? me.username + " (real)" : "Real username")),
                 row("d", "Display name", shownDisplayName || (me && me.globalName ? me.globalName + " (real)" : "Real display name"))
             ].concat(problems.map(function (problem, at) { return row("p" + at, "Problem", problem); }))),
-            hint("note", "Only you see this, on this device. Your Discord account is not changed and other people still see your real name.")
+            hint("note", "The plugin never changes your Discord account. Other people see your real name, unless you share a community tag and they use this plugin too.")
         );
     }
 
     // ------------------------------------------------------------------
 
     function onLoad() {
+        forgetProfiles();
         removePatches();
         realNameDepth = 0;
         problems = [];
         if (typeof store.username !== "string") store.username = "";
         if (typeof store.displayName !== "string") store.displayName = "";
+        if (typeof store.share !== "boolean") store.share = false;
+        if (typeof store.seeOthers !== "boolean") store.seeOthers = true;
         applyPatches();
         active = true;
         problems.forEach(function (problem) { log(problem); });
@@ -339,6 +565,7 @@
 
     function onUnload() {
         active = false;
+        forgetProfiles();
         removePatches();
         refresh();
         userStore = null;
