@@ -1,59 +1,83 @@
 # Custom Username for Distra
 
-A small plugin for [Distra](https://github.com/Distra-client/Distra-iOS), the Discord client mod for iOS. It changes how **your own** username and display name look on your device.
+Pick the username and display name **you** see on your own Discord account. It is a plugin for [Distra](https://github.com/Distra-client/Distra-iOS), a Discord client mod for iPhone.
 
-**Only you see the change.** Your Discord account is not touched, and everyone else still sees your real name.
+**It only changes how things look on your device.** Your Discord account is not touched, and everyone else keeps seeing your real name.
+
+[Download and release notes](https://github.com/kkaixzz/distra-custom-username/releases) | [Changelog](CHANGELOG.md) | [Report a problem](https://github.com/kkaixzz/distra-custom-username/issues)
+
+## What it looks like
+
+<img src="assets/profile-result.jpg" width="420" alt="Discord profile header showing the display name lool with the username zen under it, followed by also known as veno#0000">
+
+*The result on a profile: display name "lool", username "zen".*
+
+<img src="assets/plugin-settings.jpg" width="420" alt="Plugin settings with the Username field set to zen and the Display name (optional) field set to lool">
+
+*The settings that made it: type a username, add a display name if you want one.*
 
 ## Install
 
-1. In Distra, open the plugins page and choose to install a plugin.
-2. Paste this in the **Plugin URL** box:
+You need [Distra](https://github.com/Distra-client/Distra-iOS) on your iPhone first. This plugin does not work in the normal Discord app.
+
+1. Copy this address:
 
    ```
    https://raw.githubusercontent.com/kkaixzz/distra-custom-username/main/
    ```
 
-3. Tap Install and make sure the plugin is on.
+2. In Discord, go to **Settings > Distra > Plugins** and choose to install a plugin from a URL.
+3. Paste the address in the plugin URL box and tap **Install**.
+4. Make sure **Custom Username** is turned on.
 
-This is a folder address, so opening it in a browser shows an error. That is normal: Distra adds `manifest.json` itself.
+Opening the address in a browser shows an error. That is normal: it is a folder, and Distra finds the files inside it. You don't need to download anything from the Releases page. Distra picks up new versions by itself while auto-update is on for the plugin.
 
-## Set your name
+## Use it
 
-1. Open the settings of **Custom Username** in Distra.
-2. Type a **Username**. This is the @name on your profile.
-3. If you have a display name, fill in **Display name** too. Discord shows that one in chat, member lists and mentions.
+1. Open the settings of **Custom Username**.
+2. Type a **Username**. This is the name under your display name on your profile.
+3. Type a **Display name** if you want. This is the big name in chat, member lists and mentions.
 4. Tap **Save**.
-5. If a chat that was already open still shows the old name, tap **Reload Discord**.
+5. If an open chat still shows the old name, tap **Reload Discord**.
 
-Names are saved and come back after a restart. They can be up to 32 characters.
+Names can be up to 32 characters and are still there after a restart.
 
 ## Go back to your real name
 
-Tap **Use my real name**, or clear a field and tap Save. Turning the plugin off or removing it also brings your real name back.
-
-## Where it changes
-
-| Place | Name used |
-| --- | --- |
-| Your profile and the You tab | Display name and username |
-| Your messages | Display name, or username if you have none |
-| Member lists | Display name, or username if you have none |
-| Mentions of you | Display name, or username if you have none |
+Tap **Use my real name**. Turning the plugin off or uninstalling it works too.
 
 ## Known limits
 
-- **Server nicknames win.** If you have a nickname in a server, Discord shows that nickname there.
-- **The account settings and edit forms show your real name.** This is on purpose, so the custom name cannot be saved to your account.
-- **Mentioning yourself writes your real @username in the message box.** Discord needs it to make the mention work. The sent message shows the custom name to you.
-- Push notifications are made by Discord's servers and can show your real name.
-- Screens that read the username directly, without Discord's shared name functions, keep the real name.
-- Names on screens that are already open may need a reload.
-- It uses Discord's internal functions. The names were checked against decompiled Discord code and the Distra source, not on a phone. A Discord update can break it. The settings page then shows a "Problem" row.
+- **Server nicknames win.** If you have a nickname in a server, Discord shows that one there.
+- **"Also known as" stays.** Discord's line with your old username, as in the screenshot, is not changed.
+- **Account settings and edit forms show your real name.** This is on purpose, so the custom name can't be saved to your account by accident.
+- **Mentioning yourself types your real @username.** Discord needs it to make the mention work.
+- **Notifications** can show your real name, because Discord's servers make them.
+- A Discord update can break the plugin, because it relies on Discord's internal code.
 
-## Privacy
+## Troubleshooting
 
-The plugin makes no network requests and does not read your token. It passes a stand-in with the custom name to the functions that draw names, and leaves the stored account data alone. While Discord builds text that can be sent (mentions, message edits, the suggested name of a new server), the plugin steps aside and the real name is used.
+| Problem | Try this |
+| --- | --- |
+| The name in chat didn't change | Fill in **Display name** too, then tap **Reload Discord** |
+| It only stays the same in one server | You have a nickname there, and that one wins |
+| The settings show a "Problem" row | Discord changed something the plugin needs. [Open an issue](https://github.com/kkaixzz/distra-custom-username/issues) with the text of that row |
+| The install address shows an error in a browser | That is normal. Paste it in Distra instead |
 
-## For developers
+## Is it safe?
 
-`manifest.json` and `index.js` are the whole plugin (Vendetta format, no build step). `node tests/test.js` runs the mocked checks. After a change to `index.js`, put its new SHA-256 in `hash` in `manifest.json`, because Distra uses that to notice updates.
+This is an unofficial plugin. It is not affiliated with or endorsed by Discord or Distra. **Modified Discord clients are against Discord's Terms of Service**, so use it at your own risk.
+
+The plugin makes no network requests, does not read your login token and does not change your account. All of the code is in [`index.js`](index.js).
+
+## What's in this repo
+
+| File | What it is |
+| --- | --- |
+| [`index.js`](index.js) | The plugin itself |
+| [`manifest.json`](manifest.json) | Name, description and a fingerprint of `index.js`, which Distra uses to notice updates |
+| [`tests/test.js`](tests/test.js) | Automated checks against a simulated Discord. Run them with `node tests/test.js` |
+| [`assets/`](assets) | The screenshots on this page |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each version |
+
+There is no build step. After editing `index.js`, put its new SHA-256 in `hash` in `manifest.json`, or Distra won't see the update.
