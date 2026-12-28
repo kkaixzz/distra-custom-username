@@ -6,8 +6,8 @@
     //
     // How it works: Discord draws names through a few helper functions (utils/UserUtils.tsx).
     // While the plugin runs, those helpers get a stand-in for YOUR user object that has the
-    // chosen names on it, and for people who share a community name (see below). The real user object is never changed, so forms that read it
-    // (change username, edit profile) keep the real values.
+    // chosen names on it, and for people who share a community name (see below). The real user object
+    // is never changed, so forms that read it (change username, edit profile) keep the real values.
 
     var metro = vendetta.metro;
     var patcher = vendetta.patcher;
@@ -34,6 +34,18 @@
     var refreshTimer = null;
     /** User id -> { bio, names } for people whose name was drawn. */
     var known = new Map();
+
+    /** This plugin's place in the shared list, see "One name, one tag". */
+    var member = {
+        title: "Custom Username",
+        order: 1,
+        names: function () {
+            var username = chosenUsername();
+            var displayName = chosenDisplayName();
+            return active && (username || displayName) ? { username: username, displayName: displayName } : null;
+        },
+        tag: function () { return active && store.showTag === true && messageRows !== null; }
+    };
 
     function log(message, error) {
         try {
@@ -65,6 +77,11 @@
         } catch (e) {
             return null; // not logged in yet
         }
+    }
+
+    function isMe(id) {
+        var me = id == null ? null : currentUser();
+        return !!me && String(me.id) === String(id);
     }
 
     // ------------------------------------------------------------------
@@ -220,9 +237,10 @@
         var me = currentUser();
         if (!me) return user;
         if (String(me.id) !== String(user.id)) return disguiseOther(user, method);
-        var username = chosenUsername();
-        var displayName = chosenDisplayName();
-        if (!username && !displayName) return user;
+        var names = member.names();
+        if (!names || nameOwner() !== member) return user;
+        var username = names.username;
+        var displayName = names.displayName;
 
         var changes = {};
         if (username) changes.username = { value: username, enumerable: true, configurable: true, writable: true };
@@ -314,7 +332,128 @@
         ].every(Boolean);
     }
 
+    // ------------------------------------------------------------------
+    // One name, one tag
+    //
+    // Custom Username and Profile Copier share a list of who is running. Both follow the same rules,
+    // so the order they load in does not matter:
+    // - Names: Custom Username decides while a name is typed there. Otherwise Profile Copier does.
+    // - "@username in chat": one plugin draws it, and it always shows the name you see for yourself.
+    // The idea and the format of the tag come from Cynosphere's Show Tag.
+
+    var TEAM = Symbol.for("kkaixzz.distra.names");
+    var messageRows = null;
+    var undoTagPatch = null;
+    /** Row message -> its name before any plugin added something to it. */
+    var cleanNames = new WeakMap();
+
+    function team() {
+        return Array.isArray(globalThis[TEAM]) ? globalThis[TEAM] : [];
+    }
+
+    function joinTeam() {
+        globalThis[TEAM] = team().filter(function (other) { return other.title !== member.title; })
+            .concat(member).sort(function (a, b) { return a.order - b.order; });
+    }
+
+    function leaveTeam() {
+        var rest = team().filter(function (other) { return other !== member; });
+        if (rest.length) globalThis[TEAM] = rest;
+        else delete globalThis[TEAM];
+    }
+
+    function firstInTeam(question) {
+        return team().find(function (other) {
+            try {
+                return !!other[question]();
+            } catch (e) {
+                return false;
+            }
+        }) || null;
+    }
+
+    /** The plugin that decides your names right now, or null when they are real. */
+    function nameOwner() { return firstInTeam("names"); }
+
+    function drawsTag() { return active && firstInTeam("tag") === member; }
+
+    function withTag(name, user, isReply) {
+        var username = user.username;
+        var number = user.discriminator;
+        if (isMe(user.id)) {
+            var owner = nameOwner();
+            var mine = owner && owner.names();
+            if (mine && mine.username) {
+                username = mine.username;
+                number = mine.discriminator || number;
+            }
+        }
+        if (!username) return name;
+        var plainName = isReply ? name.replace(/^@/, "") : name; // a reply that pings starts with @
+        if (!number || number === "0") {
+            return plainName.toLowerCase() === username.toLowerCase() ? name : name + " (@" + username + ")";
+        }
+        return name + (plainName === username ? "#" + number : " (" + username + "#" + number + ")");
+    }
+
+    /** True when Show Tag has already put the real username in this name. */
+    function hasShowTag(name, user) {
+        var full = user.username + "#" + user.discriminator;
+        return name.replace(/^@/, "") === "\u200b" + user.username
+            || [" (@" + user.username + ")", " (" + full + ")", full].some(function (end) { return name.slice(-end.length) === end; });
+    }
+
+    function tagMessage(message, user, isReply) {
+        if (!message || typeof message.username !== "string" || !message.username || !user) return;
+        if (user.bot && user.discriminator === "0000") return; // webhooks have no username
+        var name = message.username;
+        var clean = cleanNames.get(message);
+        if (clean !== undefined && clean !== name && hasShowTag(name, user)) name = clean;
+        message.username = withTag(name, user, isReply);
+    }
+
+    function repliedMessage(message) {
+        return message && message.referencedMessage && message.referencedMessage.message || null;
+    }
+
+    function drawTag(args, result) {
+        var row = args[0];
+        var message = result && result.message;
+        if (!drawsTag() || !message || !row || row.rowType !== 1 || !row.message) return undefined;
+        tagMessage(message, row.message.author, false);
+        var replied = repliedMessage(message);
+        if (replied && currentUser()) tagMessage(replied, userStore.getUser(replied.authorId), true);
+        return undefined;
+    }
+
+    function patchMessageRows() {
+        var RowManager = lookup("RowManager", function () { return metro.findByName("RowManager"); });
+        var rows = RowManager && RowManager.prototype;
+        var done = patch("instead", rows, "generate", function (args, original) {
+            var result = original.apply(this, args);
+            if (!drawsTag()) return result;
+            [result && result.message, repliedMessage(result && result.message)].forEach(function (message) {
+                if (message) cleanNames.set(message, message.username);
+            });
+            // Hooks that run after Discord's function run in the order they were added. Adding this one
+            // again puts it last, so it also sees what Show Tag did, whichever was loaded first.
+            if (undoTagPatch) undoTagPatch();
+            undoTagPatch = patcher.after("generate", rows, drawTag);
+            return result;
+        });
+        messageRows = done ? rows : null;
+    }
+
+    function unpatchMessageRows() {
+        if (undoTagPatch) undoTagPatch();
+        undoTagPatch = null;
+        messageRows = null;
+    }
+
+    // ------------------------------------------------------------------
+
     function applyPatches() {
+        patchMessageRows();
         var named = lookup("UserUtils", function () { return metro.findByProps("nameFromUser", "getUserTag"); });
         if (!named) {
             problems.push("Discord's name functions were not found, so nothing is changed.");
@@ -337,6 +476,7 @@
     }
 
     function removePatches() {
+        unpatchMessageRows();
         unpatches.splice(0).reverse().forEach(function (unpatch) {
             try {
                 if (typeof unpatch === "function") unpatch();
@@ -413,7 +553,15 @@
         function onSave() {
             save(username[0], displayName[0], store.share ? "Saved. Copy a new community tag to share the change." : "Saved. Only you can see this.");
         }
-        function onReset() { save("", "", "Your real name is back"); }
+        function onReset() {
+            var other = team().find(function (one) { return one !== member && one.names(); });
+            save("", "", other ? "Cleared. " + other.title + " sets your name now." : "Your real name is back");
+        }
+        function setShowTag(value) {
+            store.showTag = value;
+            refresh();
+            redraw();
+        }
 
         function label(key, text) {
             return h(RN.Text, { key: key, style: { color: colors.text, fontSize: 16, fontWeight: "600" } }, text);
@@ -516,8 +664,9 @@
         }
 
         var help = shareHelp();
-        var shownUsername = chosenUsername();
-        var shownDisplayName = chosenDisplayName();
+        var owner = nameOwner();
+        var shown = owner && owner.names() || {};
+        var from = owner && owner !== member ? " (" + owner.title + ")" : "";
         var block = { gap: 8 };
 
         return h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { padding: 16, paddingBottom: 64, gap: 24 }, keyboardShouldPersistTaps: "handled" },
@@ -536,11 +685,16 @@
                 row("reset", "Use my real name", "Clears both fields", onReset),
                 row("reload", "Reload Discord", "Updates names in chats that are already open", reloadDiscord)
             ]),
+            group("chat", "In chat", [
+                toggle("tag", "Show @username", messageRows ? "Adds it after names above messages. Yours shows the username you see for yourself." : "Not available: Discord's message list was not found", store.showTag === true, setShowTag)
+            ]),
+            hint("rules", "If you also use Profile Copier: the names you type here always win. Copied names show only while both fields here are empty. "
+                + "Your messages get one tag, even if the switch is on in both plugins. While it is on, it also replaces the tag from Cynosphere's Show Tag."),
             group("community", "Community names", community),
             help ? hint("help", help) : null,
             group("status", "What you see now", [
-                row("u", "Username", shownUsername || (me && me.username ? me.username + " (real)" : "Real username")),
-                row("d", "Display name", shownDisplayName || (me && me.globalName ? me.globalName + " (real)" : "Real display name"))
+                row("u", "Username", shown.username ? shown.username + from : (me && me.username ? me.username + " (real)" : "Real username")),
+                row("d", "Display name", shown.displayName ? shown.displayName + from : (me && me.globalName ? me.globalName + " (real)" : "Real display name"))
             ].concat(problems.map(function (problem, at) { return row("p" + at, "Problem", problem); }))),
             hint("note", "The plugin never changes your Discord account. Other people see your real name, unless you share a community tag and they use this plugin too.")
         );
@@ -557,14 +711,17 @@
         if (typeof store.displayName !== "string") store.displayName = "";
         if (typeof store.share !== "boolean") store.share = false;
         if (typeof store.seeOthers !== "boolean") store.seeOthers = true;
+        if (typeof store.showTag !== "boolean") store.showTag = false;
         applyPatches();
         active = true;
+        joinTeam();
         problems.forEach(function (problem) { log(problem); });
-        if (chosenUsername() || chosenDisplayName()) refresh();
+        if (member.names() || member.tag()) refresh();
     }
 
     function onUnload() {
         active = false;
+        leaveTeam();
         forgetProfiles();
         removePatches();
         refresh();

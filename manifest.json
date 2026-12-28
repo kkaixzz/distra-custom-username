@@ -1,12 +1,12 @@
 {
     "name": "Custom Username",
-    "description": "Changes how your own username and display name look on your device. You can also share them with other people who use this plugin.",
+    "description": "Changes how your own username and display name look on your device. You can also show @username in chat, and share your names with other people who use this plugin.",
     "authors": [
         {
             "name": "kkaixzz"
         }
     ],
-    "version": "1.1.0",
+    "version": "1.2.0",
     "main": "index.js",
-    "hash": "86c806cd4caefc89b1dea66ec094b6a2f1faa4fed0bcc79f155782fb4fd7331c"
+    "hash": "99cd79037acfea383b764873bd6761fc86a61bb5633f2b7710f6a8316b7b8933"
 }

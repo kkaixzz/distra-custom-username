@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 (2026-12-27)
+
+New: @username in chat, and it now works together with Profile Copier.
+
+- **Show @username**, off by default. It adds the username after names above messages, like `lool (@zen)`. Yours shows your custom username.
+- With [Profile Copier](https://github.com/kkaixzz/profile-copier) 1.1.0 or newer, the names you type here win. Copied names show only while both fields here are empty.
+- There is one tag per name, even if the switch is on in both plugins or Cynosphere's Show Tag is on too.
+
+Tested with simulated checks only, not yet on a real iPhone.
+
 ## 1.1.0 (2026-12-27)
 
 New: community names. People who use this plugin can see each other's custom names.
@@ -22,4 +32,4 @@ First version.
 - Mentions, message edits and the suggested name for a new server keep using your real name.
 - The settings show a "Problem" row if Discord changes something the plugin needs.
 
-[Release 1.1.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.1.0) | [Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)
+[Release 1.2.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.2.0) | [Release 1.1.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.1.0) | [Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)
