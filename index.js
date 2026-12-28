@@ -44,7 +44,8 @@
             var displayName = chosenDisplayName();
             return active && (username || displayName) ? { username: username, displayName: displayName } : null;
         },
-        tag: function () { return active && store.showTag === true && messageRows !== null; }
+        tag: function () { return active && store.showTag === true && messageRows !== null; },
+        others: function () { return active && store.showTag === true && store.tagOthers === true; }
     };
 
     function log(message, error) {
@@ -338,7 +339,7 @@
     // Custom Username and Profile Copier share a list of who is running. Both follow the same rules,
     // so the order they load in does not matter:
     // - Names: Custom Username decides while a name is typed there. Otherwise Profile Copier does.
-    // - "@username in chat": one plugin draws it, and it always shows the name you see for yourself.
+    // - "@username in chat": one plugin draws it, and on your messages it shows the username you see for yourself.
     // The idea and the format of the tag come from Cynosphere's Show Tag.
 
     var TEAM = Symbol.for("kkaixzz.distra.names");
@@ -346,6 +347,8 @@
     var undoTagPatch = null;
     /** Row message -> its name before any plugin added something to it. */
     var cleanNames = new WeakMap();
+    /** What the tag has done since the plugin started, for the status on the settings page. */
+    var seen = { rows: 0, own: 0, last: "", error: "" };
 
     function team() {
         return Array.isArray(globalThis[TEAM]) ? globalThis[TEAM] : [];
@@ -377,21 +380,22 @@
 
     function drawsTag() { return active && firstInTeam("tag") === member; }
 
-    function withTag(name, user, isReply) {
+    function withTag(name, user, isReply, mine) {
         var username = user.username;
         var number = user.discriminator;
-        if (isMe(user.id)) {
+        if (mine) {
             var owner = nameOwner();
-            var mine = owner && owner.names();
-            if (mine && mine.username) {
-                username = mine.username;
-                number = mine.discriminator || number;
+            var chosen = owner && owner.names();
+            if (chosen && chosen.username) {
+                username = chosen.username;
+                number = chosen.discriminator || number;
             }
         }
         if (!username) return name;
         var plainName = isReply ? name.replace(/^@/, "") : name; // a reply that pings starts with @
         if (!number || number === "0") {
-            return plainName.toLowerCase() === username.toLowerCase() ? name : name + " (@" + username + ")";
+            // Your own name always gets the tag. Without it, two equal names look like a broken switch.
+            return !mine && plainName.toLowerCase() === username.toLowerCase() ? name : name + " (@" + username + ")";
         }
         return name + (plainName === username ? "#" + number : " (" + username + "#" + number + ")");
     }
@@ -406,39 +410,76 @@
     function tagMessage(message, user, isReply) {
         if (!message || typeof message.username !== "string" || !message.username || !user) return;
         if (user.bot && user.discriminator === "0000") return; // webhooks have no username
+        var mine = isMe(user.id);
+        if (!mine && !firstInTeam("others")) return;
         var name = message.username;
         var clean = cleanNames.get(message);
         if (clean !== undefined && clean !== name && hasShowTag(name, user)) name = clean;
-        message.username = withTag(name, user, isReply);
+        message.username = withTag(name, user, isReply, mine);
+        if (mine) {
+            seen.own += 1;
+            seen.last = message.username;
+        }
     }
 
     function repliedMessage(message) {
         return message && message.referencedMessage && message.referencedMessage.message || null;
     }
 
+    function tagFailed(error) {
+        seen.error = String(error && error.message || error);
+        log("The tag could not be drawn", error);
+    }
+
     function drawTag(args, result) {
-        var row = args[0];
-        var message = result && result.message;
-        if (!drawsTag() || !message || !row || row.rowType !== 1 || !row.message) return undefined;
-        tagMessage(message, row.message.author, false);
-        var replied = repliedMessage(message);
-        if (replied && currentUser()) tagMessage(replied, userStore.getUser(replied.authorId), true);
+        try {
+            var row = args[0];
+            var message = result && result.message;
+            if (!drawsTag() || !message || !row || row.rowType !== 1 || !row.message) return undefined;
+            tagMessage(message, row.message.author, false);
+            var replied = repliedMessage(message);
+            if (replied && currentUser()) tagMessage(replied, userStore.getUser(replied.authorId), true);
+        } catch (e) {
+            tagFailed(e);
+        }
         return undefined;
     }
 
+    /** A class of Discord's, by name or else by the file it is in. It must have `method`. */
+    function findClass(name, path, method) {
+        var found = null;
+        [
+            function () { return metro.findByName(name); },
+            function () { return globalThis.distra.metro.findByFilePath(path); }
+        ].some(function (find) {
+            var file = lookup(name, find);
+            found = [file, file && file.default, file && file[name]].find(function (one) {
+                return typeof one === "function" && !!one.prototype && typeof one.prototype[method] === "function";
+            }) || null;
+            return found !== null;
+        });
+        return found;
+    }
+
     function patchMessageRows() {
-        var RowManager = lookup("RowManager", function () { return metro.findByName("RowManager"); });
+        var RowManager = findClass("RowManager", "modules/messages/native/renderer/RowGenerator.tsx", "generate");
         var rows = RowManager && RowManager.prototype;
         var done = patch("instead", rows, "generate", function (args, original) {
             var result = original.apply(this, args);
+            var message = result && result.message;
+            if (message && args[0] && args[0].rowType === 1) seen.rows += 1;
             if (!drawsTag()) return result;
-            [result && result.message, repliedMessage(result && result.message)].forEach(function (message) {
-                if (message) cleanNames.set(message, message.username);
-            });
-            // Hooks that run after Discord's function run in the order they were added. Adding this one
-            // again puts it last, so it also sees what Show Tag did, whichever was loaded first.
-            if (undoTagPatch) undoTagPatch();
-            undoTagPatch = patcher.after("generate", rows, drawTag);
+            try {
+                [message, repliedMessage(message)].forEach(function (one) {
+                    if (one) cleanNames.set(one, one.username);
+                });
+                // Hooks that run after Discord's function run in the order they were added. Adding this one
+                // again puts it last, so it also sees what Show Tag did, whichever was loaded first.
+                if (undoTagPatch) undoTagPatch();
+                undoTagPatch = patcher.after("generate", rows, drawTag);
+            } catch (e) {
+                tagFailed(e);
+            }
             return result;
         });
         messageRows = done ? rows : null;
@@ -448,12 +489,115 @@
         if (undoTagPatch) undoTagPatch();
         undoTagPatch = null;
         messageRows = null;
+        chatsWatched = false;
+        if (retryTimer !== null) clearTimeout(retryTimer);
+        retryTimer = null;
+    }
+
+    /** Discord's chat code can be missing while the app is still starting. Looks once more, a bit later. */
+    function retryIfMissing() {
+        if (messageRows && chatsWatched) return;
+        retryTimer = setTimeout(function () {
+            retryTimer = null;
+            if (active) redrawChats();
+        }, RETRY_MS);
+    }
+
+    // Chats that are already open --------------------------------------
+    //
+    // Discord skips a message that did not change since it was last drawn, so a new name or tag would
+    // only show on new messages. Each open chat has a manager that remembers what it drew. To redraw,
+    // that memory is blanked and the chat is told there is a new list. The messages stay as they are,
+    // and nothing is loaded or sent.
+
+    var MAX_CHATS = 20;
+    var chatsWatched = false;
+    /** Goes up when names or tags changed. */
+    var redrawVersion = 1;
+    /** Chat manager -> the version it last drew. */
+    var drawnVersion = new WeakMap();
+    /** Chat managers that drew something while the plugin was on, so turning it off can clean them up. */
+    var chats = [];
+    var RETRY_MS = 3000;
+    var retryTimer = null;
+
+    function forgetDrawn(chat) {
+        var old = chat._messages;
+        if (!old || Array.isArray(old) || !old._map) return; // nothing drawn yet
+        var blank = {};
+        Object.keys(old._map).forEach(function (id) {
+            var message = old._map[id];
+            if (message) blank[id] = { id: message.id, blocked: message.blocked, ignored: message.ignored };
+        });
+        chat._messages = Object.create(old, { _map: { value: blank, enumerable: true, configurable: true, writable: true } });
+    }
+
+    function watchChats() {
+        var ChatManager = findClass("ChatManager", "modules/messages/native/renderer/ChatManager.tsx", "setup");
+        // Discord calls setup right before it compares the messages with what it drew last time.
+        chatsWatched = patch("before", ChatManager && ChatManager.prototype, "setup", function () {
+            if (drawnVersion.get(this) === redrawVersion) return undefined;
+            drawnVersion.set(this, redrawVersion);
+            if (chats.indexOf(this) === -1) chats.push(this);
+            if (chats.length > MAX_CHATS) chats.shift();
+            forgetDrawn(this);
+            return undefined;
+        });
+    }
+
+    /** Draws the names in chats that are open again. Local only. */
+    function redrawChats() {
+        redrawVersion += 1;
+        if (active) {
+            if (!messageRows) patchMessageRows();
+            if (!chatsWatched) watchChats();
+        } else {
+            chats.splice(0).forEach(forgetDrawn);
+        }
+        try {
+            var file = lookup("ChannelMessages", function () { return globalThis.distra.metro.findByFilePath("lib/ChannelMessages.tsx"); })
+                || lookup("ChannelMessages", function () { return metro.findByProps("getOrCreate", "commit", "hasPresent"); });
+            var loaded = [file && file.default, file].find(function (one) {
+                return !!one && typeof one.forEach === "function" && typeof one.commit === "function";
+            });
+            var messageStore = metro.findByStoreName("MessageStore");
+            if (!loaded || !messageStore) return;
+            var lists = [];
+            loaded.forEach(function (list) { lists.push(list); });
+            lists.forEach(function (list) {
+                if (!list || !list.ready || typeof list.mutate !== "function") return;
+                var copy = list.mutate({}); // the same messages in a new list
+                if (copy && copy !== list && copy.channelId === list.channelId && copy.length === list.length) loaded.commit(copy);
+            });
+            messageStore.emitChange();
+        } catch (e) {
+            log("Open chats could not be redrawn", e);
+        }
+    }
+
+    function tagStatus() {
+        if (!messageRows) return "Not working: Discord's message list was not found";
+        if (seen.error) return "Error: " + seen.error;
+        var drawer = firstInTeam("tag");
+        if (drawer && drawer !== member) return "Drawn by " + drawer.title + ". See the status there.";
+        if (!drawer) return "Off. Discord's message list was found.";
+        if (!currentUser()) return "On, but Discord has not loaded your account yet";
+        var later = chatsWatched ? "" : " Reopen a chat to see a change in it.";
+        if (!seen.rows) return "On, but Discord has not drawn a message yet. Open a chat and check again." + later;
+        if (!seen.own) return "On. " + seen.rows + " messages drawn, but none of yours yet." + later;
+        return "Working. Last one: " + seen.last + later;
+    }
+
+    function checkTag() {
+        seen.error = "";
+        refresh();
     }
 
     // ------------------------------------------------------------------
 
     function applyPatches() {
         patchMessageRows();
+        watchChats();
         var named = lookup("UserUtils", function () { return metro.findByProps("nameFromUser", "getUserTag"); });
         if (!named) {
             problems.push("Discord's name functions were not found, so nothing is changed.");
@@ -497,6 +641,7 @@
                 log("Could not refresh " + name, e);
             }
         });
+        redrawChats();
     }
 
     // ------------------------------------------------------------------
@@ -560,6 +705,15 @@
         function setShowTag(value) {
             store.showTag = value;
             refresh();
+            redraw();
+        }
+        function setTagOthers(value) {
+            store.tagOthers = value;
+            refresh();
+            redraw();
+        }
+        function onCheckTag() {
+            checkTag();
             redraw();
         }
 
@@ -683,13 +837,15 @@
             group("actions", undefined, [
                 row("save", "Save", null, onSave),
                 row("reset", "Use my real name", "Clears both fields", onReset),
-                row("reload", "Reload Discord", "Updates names in chats that are already open", reloadDiscord)
+                row("reload", "Reload Discord", "If a screen still shows the old name", reloadDiscord)
             ]),
             group("chat", "In chat", [
-                toggle("tag", "Show @username", messageRows ? "Adds it after names above messages. Yours shows the username you see for yourself." : "Not available: Discord's message list was not found", store.showTag === true, setShowTag)
+                toggle("tag", "Show @username", "Adds it after your name above your messages, only for you", store.showTag === true, setShowTag),
+                toggle("others", "On other people's messages too", "Shows their real username", store.tagOthers === true, setTagOthers),
+                row("tagStatus", "@username status", tagStatus() + "\nTap to check again.", onCheckTag)
             ]),
             hint("rules", "If you also use Profile Copier: the names you type here always win. Copied names show only while both fields here are empty. "
-                + "Your messages get one tag, even if the switch is on in both plugins. While it is on, it also replaces the tag from Cynosphere's Show Tag."),
+                + "Your messages get one tag, even if the switch is on in both plugins. On your messages it also replaces the tag from Cynosphere's Show Tag."),
             group("community", "Community names", community),
             help ? hint("help", help) : null,
             group("status", "What you see now", [
@@ -706,15 +862,18 @@
         forgetProfiles();
         removePatches();
         realNameDepth = 0;
+        seen = { rows: 0, own: 0, last: "", error: "" };
         problems = [];
         if (typeof store.username !== "string") store.username = "";
         if (typeof store.displayName !== "string") store.displayName = "";
         if (typeof store.share !== "boolean") store.share = false;
         if (typeof store.seeOthers !== "boolean") store.seeOthers = true;
         if (typeof store.showTag !== "boolean") store.showTag = false;
+        if (typeof store.tagOthers !== "boolean") store.tagOthers = false;
         applyPatches();
         active = true;
         joinTeam();
+        retryIfMissing();
         problems.forEach(function (problem) { log(problem); });
         if (member.names() || member.tag()) refresh();
     }

@@ -38,29 +38,42 @@ Opening the address in a browser shows an error. That is normal: it is a folder,
 2. Type a **Username**. This is the name under your display name on your profile.
 3. Type a **Display name** if you want. This is the big name in chat, member lists and mentions.
 4. Tap **Save**.
-5. If an open chat still shows the old name, tap **Reload Discord**.
 
-Names can be up to 32 characters and are still there after a restart.
+If a screen still shows the old name, tap **Reload Discord**. Names can be up to 32 characters and are still there after a restart.
 
 ## Go back to your real name
 
 Tap **Use my real name**. Turning the plugin off or uninstalling it works too. If Profile Copier is also on with a copied name, that name shows instead: reset it there too.
 
-## Show @username in chat (new in 1.2.0)
+## Show @username in chat
 
-Turn on **Show @username** in the plugin settings to see the username after each name above messages, for example `lool (@zen)`. It is off at first.
+Turn on **Show @username** in the plugin settings to see the username after your name above your messages, for example `lool (@zen)`. It is off at first.
 
-- On your own messages it shows your custom username. On other people's messages it shows their real one.
-- It follows [Show Tag by Cynosphere](https://github.com/Martinz64/Cynosphere-VendettaPlugins/tree/HEAD/plugins/ShowTag): nothing is added when both names are the same, and older bots get their number, like `Robot#1234`.
+- It shows your custom username, or your real one if you have not typed one.
+- It is always there on your own messages, also when your name is only an emoji, when both names are the same, and when you have a nickname or a server tag.
+- Chats that are already open change right away.
+- **On other people's messages too** is a second switch, off at first. It shows their real username and follows [Show Tag by Cynosphere](https://github.com/Martinz64/Cynosphere-VendettaPlugins/tree/HEAD/plugins/ShowTag): nothing is added when both names are the same, and older bots get their number, like `Robot#1234`.
 - Only you see it.
 
-This part passes simulated checks but has not been tried on a real iPhone yet.
+The fix in 1.2.1 passes checks that follow Discord's real chat code, but it is not yet confirmed on a real iPhone.
+
+### If it does not show
+
+Look at **@username status** in the plugin settings:
+
+| It says | What it means |
+| --- | --- |
+| Working. Last one: ... | The tag is being added. If the chat does not show it, tap **Reload Discord** |
+| Off | Turn on **Show @username** |
+| Drawn by Profile Copier | The other plugin adds the tag. Look at the status there |
+| ... none of yours yet | Open a chat with a message of your own |
+| Not working, or Error | Discord changed something. [Open an issue](https://github.com/kkaixzz/distra-custom-username/issues) with that text |
 
 ### Together with other plugins
 
-- **[Profile Copier](https://github.com/kkaixzz/profile-copier):** the names you type here always win. Copied names show only while both fields here are empty. The two are never mixed. It does not matter which plugin loads first. Both need to be up to date: Custom Username 1.2.0 and Profile Copier 1.1.0.
+- **[Profile Copier](https://github.com/kkaixzz/profile-copier):** the names you type here always win. Copied names show only while both fields here are empty. The two are never mixed. It does not matter which plugin loads first. Keep both up to date: Custom Username 1.2.1 and Profile Copier 1.1.1.
 - **One tag:** if the switch is on in both plugins, you still get one tag. To hide it, turn it off in both.
-- **Show Tag:** while the switch here is on, this tag replaces the one from Show Tag, so you don't need both.
+- **Show Tag:** while the switch here is on, this tag replaces the one from Show Tag on your messages, so you never get two.
 
 ## Community names (new in 1.1.0)
 
@@ -109,7 +122,7 @@ Every community name ends in ✦, for example `lool ✦`, and the person's real 
 | --- | --- |
 | The name in chat didn't change | Fill in **Display name** too, then tap **Reload Discord** |
 | It only stays the same in one server | You have a nickname there, and that one wins |
-| @username doesn't appear in an open chat | Tap **Reload Discord** |
+| @username doesn't appear in chat | Read **@username status** in the plugin settings, see [If it does not show](#if-it-does-not-show) |
 | The settings show a "Problem" row | Discord changed something the plugin needs. [Open an issue](https://github.com/kkaixzz/distra-custom-username/issues) with the text of that row |
 | The install address shows an error in a browser | That is normal. Paste it in Distra instead |
 | You don't see someone's community name | Open their profile, check that **See community names** is on, and ask if they pasted the tag at the end of their main About Me |

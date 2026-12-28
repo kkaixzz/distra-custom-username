@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 (2026-12-27)
+
+Fix: **Show @username** could stay invisible in chat.
+
+- Your own messages now always get the tag. Before, it was left out when your name and username were the same, for example the same emoji.
+- Chats that are already open now change right away, for the tag and for your names. Before, only new messages did.
+- The settings show **@username status**: whether it works, what is missing, or the error. Tap it to check again.
+- The tag is only on your own messages now. **On other people's messages too** is a new switch, off by default.
+- If Discord's message list is not ready at startup, the plugin looks again.
+
+Tested with simulated checks that follow Discord's real chat code. Not yet confirmed on a real iPhone.
+
 ## 1.2.0 (2026-12-27)
 
 New: @username in chat, and it now works together with Profile Copier.
@@ -32,4 +44,4 @@ First version.
 - Mentions, message edits and the suggested name for a new server keep using your real name.
 - The settings show a "Problem" row if Discord changes something the plugin needs.
 
-[Release 1.2.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.2.0) | [Release 1.1.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.1.0) | [Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)
+[Release 1.2.1](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.2.1) | [Release 1.2.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.2.0) | [Release 1.1.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.1.0) | [Release 1.0.0](https://github.com/kkaixzz/distra-custom-username/releases/tag/v1.0.0)
